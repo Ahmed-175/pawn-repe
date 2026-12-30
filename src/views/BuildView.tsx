@@ -4,6 +4,7 @@ import type { Repertoire, TreeNode } from '../domain/types';
 import { Board } from '../components/Board';
 import { MoveList, NavButtons } from '../components/MoveList';
 import { TreeView } from '../components/TreeView';
+import { useNavKeys } from '../components/useNavKeys';
 import { ancestorsOf, nodeAtUciPath } from '../domain/tree';
 import { applyUci, replayUci } from '../domain/chessUtils';
 import type { Settings } from '../settings';
@@ -104,6 +105,31 @@ export function BuildView(props: BuildViewProps) {
     await onChanged();
   }
 
+  function navFirst() { setPath([]); }
+  function navPrev() { setPath((p) => p.slice(0, -1)); }
+  function navNext() {
+    const child = nodes.find((n) => n.parentId === (currentNode?.id ?? null));
+    if (child) setPath([...path, child.uci]);
+  }
+  function navLast() {
+    let p = [...path];
+    let parent: TreeNode | null = nodeAtUciPath(nodes, p);
+    for (;;) {
+      const child = nodes.find((n) => n.parentId === (parent?.id ?? null));
+      if (!child) break;
+      p = [...p, child.uci];
+      parent = child;
+    }
+    setPath(p);
+  }
+  useNavKeys({
+    first: navFirst,
+    prev: navPrev,
+    next: navNext,
+    last: navLast,
+    flip: () => setOrientation((o) => (o === 'w' ? 'b' : 'w')),
+  });
+
   const rep = repertoires.find((r) => r.id === repId);
 
   return (
@@ -126,24 +152,10 @@ export function BuildView(props: BuildViewProps) {
           <div className="board-notice">{illegalNotice ? 'Illegal move' : ''}</div>
           <div className="board-controls">
             <NavButtons
-              onFirst={() => setPath([])}
-              onPrev={() => setPath(path.slice(0, -1))}
-              onNext={() => {
-                const child = nodes.find((n) => n.parentId === (currentNode?.id ?? null));
-                if (child) setPath([...path, child.uci]);
-              }}
-              onLast={() => {
-                // Walk mainline (first child) to the end.
-                let p = [...path];
-                let parent: TreeNode | null = nodeAtUciPath(nodes, p);
-                for (;;) {
-                  const child = nodes.find((n) => n.parentId === (parent?.id ?? null));
-                  if (!child) break;
-                  p = [...p, child.uci];
-                  parent = child;
-                }
-                setPath(p);
-              }}
+              onFirst={navFirst}
+              onPrev={navPrev}
+              onNext={navNext}
+              onLast={navLast}
               disabledFirst={path.length === 0}
               disabledPrev={path.length === 0}
               disabledNext={!nodes.some((n) => n.parentId === (currentNode?.id ?? null))}
