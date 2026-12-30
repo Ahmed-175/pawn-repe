@@ -1,7 +1,7 @@
 import { Chess } from 'chess.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { trackPieces, type TrackedPiece } from '../domain/pieceTracking';
-import { coordsToSquare, dragTransform, pieceTransform, squareCoords, squareIsLight } from '../domain/boardGeometry';
+import { coordsToSquare, dragTransform, pieceTransform, squareCoords, squareFromPixel, squareIsLight } from '../domain/boardGeometry';
 import type { Settings } from '../settings';
 import { BOARD_THEMES, pieceUrl } from '../settings';
 
@@ -91,17 +91,11 @@ export function Board(props: BoardProps) {
     return null;
   }, [chess]);
 
-  function squareFromCoords(px: number, py: number, rect: DOMRect): string {
-    const x = Math.floor((px / rect.width) * 8);
-    const y = Math.floor((py / rect.height) * 8);
-    return coordsToSquare(x, y, orientation);
-  }
-
   function squareFromEvent(e: React.PointerEvent): string {
     const el = containerRef.current;
     if (!el) return '';
     const rect = el.getBoundingClientRect();
-    return squareFromCoords(e.clientX - rect.left, e.clientY - rect.top, rect);
+    return squareFromPixel(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height, orientation);
   }
 
   function canMoveFrom(square: string): boolean {
@@ -136,37 +130,24 @@ export function Board(props: BoardProps) {
     return true;
   }
 
-  function onPointerDown(e: React.PointerEvent) {
-    if (disabled || promoPending) return;
-    const square = squareFromEvent(e);
-    if (!square) return;
-    // Click on a legal target while something is selected (click-to-move).
-    if (selected && selected !== square && legalTargets.has(square)) {
-      attemptMove(selected, square);
-      return;
-    }
-    if (canMoveFrom(square)) {
-      setSelected(square);
-      const rect = containerRef.current!.getBoundingClientRect();
-      const px = e.clientX - rect.left;
-      const py = e.clientY - rect.top;
-      setDrag({ from: square, startX: px, startY: py, x: px, y: py, boardSize: rect.width });
-      dragRef.current = { from: square, startX: px, startY: py, x: px, y: py, boardSize: rect.width };
-    } else {
-      setSelected(null);
-    }
-  }
-
-  // Drag tracking lives on the WINDOW while a drag is active. No pointer
-  // capture (retargeting events onto square elements that re-render every
-  // move was fragile), and refs instead of closures so handlers never see
-  // stale state.
+  // Drag tracking lives on the WINDOW, and the listeners are attached
+  // synchronously inside the pointerdown handler itself. (Attaching them in
+  // an effect keyed on drag state lost fast flicks: a down+move+up faster
+  // than React's passive-effect flush never saw a pointerup listener, so
+  // the move was dropped and the piece stayed "dragged".) Refs instead of
+  // closures so handlers never see stale state.
   const dragRef = useRef<typeof drag>(null);
+  const cleanupDragRef = useRef<(() => void) | null>(null);
   const attemptRef = useRef(attemptMove);
   attemptRef.current = attemptMove;
-  const dragging = drag !== null;
-  useEffect(() => {
-    if (!dragging) return;
+
+  function stopDragListeners() {
+    cleanupDragRef.current?.();
+    cleanupDragRef.current = null;
+  }
+
+  function startDragListeners() {
+    stopDragListeners();
     const onMoveEv = (e: PointerEvent) => {
       const cur = dragRef.current;
       const rect = containerRef.current?.getBoundingClientRect();
@@ -175,24 +156,66 @@ export function Board(props: BoardProps) {
       dragRef.current = next;
       setDrag(next);
     };
-    const onUpEv = (e: PointerEvent) => {
+    const finish = (e: PointerEvent, attempt: boolean) => {
       const cur = dragRef.current;
       dragRef.current = null;
+      stopDragListeners();
       setDrag(null);
-      if (!cur) return;
+      if (!cur || !attempt) return;
       const rect = containerRef.current?.getBoundingClientRect();
       if (!rect) return;
-      const square = squareFromCoords(e.clientX - rect.left, e.clientY - rect.top, rect);
+      const square = squareFromPixel(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height, orientation);
       if (square && square !== cur.from) attemptRef.current(cur.from, square);
     };
+    const onUpEv = (e: PointerEvent) => finish(e, true);
+    // pointercancel (touch scroll takeover, OS gesture, window blur...):
+    // end the drag WITHOUT attempting a move, so the piece settles back
+    // instead of sticking to the cursor forever.
+    const onCancelEv = (e: PointerEvent) => finish(e, false);
     window.addEventListener('pointermove', onMoveEv);
     window.addEventListener('pointerup', onUpEv);
-    return () => {
+    window.addEventListener('pointercancel', onCancelEv);
+    cleanupDragRef.current = () => {
       window.removeEventListener('pointermove', onMoveEv);
       window.removeEventListener('pointerup', onUpEv);
+      window.removeEventListener('pointercancel', onCancelEv);
     };
+  }
+
+  useEffect(() => () => {
+    stopDragListeners();
+    dragRef.current = null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dragging]);
+  }, []);
+
+  function onPointerDown(e: React.PointerEvent) {
+    if (disabled || promoPending) return;
+    // Primary button / touch / pen only: a right-click must not start a drag.
+    if (e.button !== 0 || (e as React.PointerEvent).isPrimary === false) return;
+    const square = squareFromEvent(e);
+    if (!square) return;
+    // Click on a legal target while something is selected (click-to-move).
+    if (selected && selected !== square && legalTargets.has(square)) {
+      e.preventDefault();
+      attemptMove(selected, square);
+      return;
+    }
+    if (canMoveFrom(square)) {
+      e.preventDefault();
+      setSelected(square);
+      const rect = containerRef.current!.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      const next = { from: square, startX: px, startY: py, x: px, y: py, boardSize: rect.width };
+      dragRef.current = next;
+      setDrag(next);
+      startDragListeners();
+      // Keep receiving move/up even if the pointer leaves the window.
+      try { containerRef.current?.setPointerCapture(e.pointerId); } catch { /* synthetic/invalid id */ }
+    } else {
+      setSelected(null);
+    }
+  }
 
   return (
     <div

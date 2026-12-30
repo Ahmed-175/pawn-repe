@@ -4,6 +4,7 @@ import type { EngineLine, Repertoire } from '../domain/types';
 import { Board } from '../components/Board';
 import { EvalBar } from '../components/EvalBar';
 import { MoveList, NavButtons } from '../components/MoveList';
+import { useNavKeys } from '../components/useNavKeys';
 import { analyzePosition, formatScore } from '../engine/stockfish';
 import { replayUci, tryUci } from '../domain/chessUtils';
 import type { Settings } from '../settings';
@@ -102,6 +103,14 @@ export function AnalyzeView({
     await api.addLine(saveRepId, recs);
     notify('Line saved to your repertoire.');
   }
+
+  useNavKeys({
+    first: () => setViewPly(0),
+    prev: () => setViewPly((v) => Math.max(0, v - 1)),
+    next: () => setViewPly((v) => Math.min(path.length, v + 1)),
+    last: () => setViewPly(path.length),
+    flip: () => setOrientation((o) => (o === 'w' ? 'b' : 'w')),
+  });
 
   const best = lines[0] ?? null;
 

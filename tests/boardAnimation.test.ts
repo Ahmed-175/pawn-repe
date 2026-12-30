@@ -7,6 +7,7 @@ import {
   dragTransform,
   pieceTransform,
   squareCoords,
+  squareFromPixel,
 } from '../src/domain/boardGeometry';
 import { trackPieces, type TrackedPiece } from '../src/domain/pieceTracking';
 
@@ -45,6 +46,29 @@ describe('board geometry (both orientations)', () => {
     expect(dragTransform('e4', 'b', 640, 0, 0)).toBe('translate(240px, 240px)');
     // Never the origin/corner unless the home square itself is the corner.
     expect(dragTransform('e2', 'w', 640, 0, 0)).toBe('translate(320px, 480px)');
+  });
+
+  it('squareFromPixel maps centers to squares in both orientations', () => {
+    // 640px board => 80px squares. Center of e2 (white view): file 4, row-from-top 6.
+    expect(squareFromPixel(360, 520, 640, 640, 'w')).toBe('e2');
+    expect(squareFromPixel(360, 120, 640, 640, 'w')).toBe('e7');
+    // Same physical point in Black orientation is the mirrored square (d7 / d2).
+    expect(squareFromPixel(360, 520, 640, 640, 'b')).toBe('d7');
+    expect(squareFromPixel(360, 120, 640, 640, 'b')).toBe('d2');
+    // Corners.
+    expect(squareFromPixel(0, 0, 640, 640, 'w')).toBe('a8');
+    expect(squareFromPixel(639, 639, 640, 640, 'w')).toBe('h1');
+    expect(squareFromPixel(0, 0, 640, 640, 'b')).toBe('h1');
+    expect(squareFromPixel(639, 639, 640, 640, 'b')).toBe('a8');
+  });
+
+  it('squareFromPixel rejects points outside the board (cancelled drops)', () => {
+    expect(squareFromPixel(-1, 100, 640, 640, 'w')).toBe('');
+    expect(squareFromPixel(100, -5, 640, 640, 'b')).toBe('');
+    expect(squareFromPixel(640, 100, 640, 640, 'w')).toBe('');
+    expect(squareFromPixel(100, 640, 640, 640, 'w')).toBe('');
+    expect(squareFromPixel(1000, 1000, 640, 640, 'b')).toBe('');
+    expect(squareFromPixel(10, 10, 0, 0, 'w')).toBe('');
   });
 });
 

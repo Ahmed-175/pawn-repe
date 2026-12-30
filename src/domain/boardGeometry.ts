@@ -20,6 +20,22 @@ export function coordsToSquare(x: number, y: number, orientation: 'w' | 'b'): st
   return FILES[file] + RANKS[rank];
 }
 
+/**
+ * Square under a pixel point inside the board, or '' when the point is
+ * outside the board (e.g. a drag released beyond an edge cancels the move).
+ */
+export function squareFromPixel(
+  px: number,
+  py: number,
+  width: number,
+  height: number,
+  orientation: 'w' | 'b',
+): string {
+  if (width <= 0 || height <= 0) return '';
+  if (px < 0 || py < 0 || px >= width || py >= height) return '';
+  return coordsToSquare(Math.floor((px / width) * 8), Math.floor((py / height) * 8), orientation);
+}
+
 export function squareIsLight(square: string): boolean {
   const file = FILES.indexOf(square[0]); // a=0
   const rankIdx = 8 - parseInt(square[1], 10); // rank8=0
