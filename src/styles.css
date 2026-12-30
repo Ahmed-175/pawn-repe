@@ -208,20 +208,36 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
 .mv-san.active { background: var(--accent); color: #fff; }
 .mv-empty { color: var(--muted); padding: 0 10px; }
 
-.treeview { overflow-y: auto; flex: 1; min-height: 80px; font-size: 14px; }
-.treeview.empty { color: var(--muted); font-size: 13px; }
-.tree-row {
-  display: flex; align-items: center; justify-content: space-between;
-  padding-top: 3px; padding-bottom: 3px; padding-right: 6px; border-radius: 4px; cursor: pointer;
+/* Compact move list (Builder): 1. e4 e5 rows, variations in parentheses. */
+.movetree { overflow-y: auto; flex: 1; min-height: 80px; font-size: 14px; line-height: 1.9; padding-right: 2px; }
+.movetree.empty { color: var(--muted); font-size: 13px; }
+.mt-row { display: flex; align-items: flex-start; padding: 0 2px; border-radius: 4px; }
+.mt-row:nth-child(even) { background: rgba(255,255,255,.03); }
+.mt-no { flex: none; width: 30px; color: var(--muted); font-size: 12.5px; padding-top: 1px; }
+.mt-cell { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 1px; }
+.mt-token { display: inline-flex; align-items: baseline; border-radius: 4px; }
+.mt-san {
+  background: transparent; border: none; color: var(--text); font: inherit; font-weight: 600;
+  padding: 0 4px; border-radius: 4px; cursor: pointer; white-space: nowrap;
 }
-.tree-row:hover { background: var(--bg-raised); }
-.tree-row.current { background: rgba(129,182,76,.22); }
-.tree-san { font-weight: 600; }
-.tree-del {
-  background: transparent; border: none; color: var(--danger); font-size: 17px; line-height: 1;
-  cursor: pointer; opacity: 0; padding: 0 6px;
+.mt-san:hover { background: var(--bg-btn); }
+.mt-token.current { background: var(--accent); }
+.mt-token.current .mt-san { color: #fff; }
+.mt-token.current .mt-san:hover { background: transparent; }
+.mt-num { color: var(--muted); font-size: 12px; font-weight: 400; margin-right: 1px; }
+.mt-token.current .mt-num { color: #e8f3da; }
+.mt-paren { color: var(--muted); font-weight: 400; padding: 0 1px; }
+.mt-del {
+  background: transparent; border: none; color: var(--danger); font-size: 13px; line-height: 1;
+  cursor: pointer; opacity: 0; padding: 0 2px; align-self: center;
 }
-.tree-row:hover .tree-del { opacity: 1; }
+.mt-token:hover .mt-del, .mt-token:focus-within .mt-del { opacity: 1; }
+/* Variations are muted; deeper nesting is progressively dimmer. */
+.mt-depth-1 .mt-san { color: #c9c2b2; font-weight: 500; }
+.mt-depth-2 .mt-san { color: #a49c8a; font-weight: 500; }
+.mt-depth-3 .mt-san { color: #8d8674; font-weight: 500; }
+.mt-token.current .mt-san { color: #fff; }
+.mt-mainline-btn { float: right; }
 
 /* ---------- training ---------- */
 .train-setup { display: flex; align-items: center; justify-content: center; }

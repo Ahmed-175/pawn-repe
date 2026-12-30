@@ -2,7 +2,8 @@ import { Chess } from 'chess.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Repertoire, TreeNode } from '../domain/types';
 import { Board } from '../components/Board';
-import { MoveList, NavButtons } from '../components/MoveList';
+import { NavButtons } from '../components/MoveList';
+import { firstChildPath } from '../domain/moveListLayout';
 import { TreeView } from '../components/TreeView';
 import { useNavKeys } from '../components/useNavKeys';
 import { ancestorsOf, nodeAtUciPath } from '../domain/tree';
@@ -186,13 +187,18 @@ export function BuildView(props: BuildViewProps) {
           </select>
         </label>
 
-        <div className="panel-section">
-          <h3>Line</h3>
-          <MoveList moves={moves} currentPly={path.length} onJump={(n) => setPath(path.slice(0, n))} />
-        </div>
-
         <div className="panel-section grow">
-          <h3>Move tree <span className="muted small">(click to jump · × deletes a branch)</span></h3>
+          <h3>
+            Moves
+            <button
+              type="button"
+              className="chip mt-mainline-btn"
+              title="Jump to the end of the main line"
+              onClick={() => setPath(firstChildPath(nodes))}
+            >
+              Main line
+            </button>
+          </h3>
           <TreeView
             nodes={nodes}
             currentPath={path}
@@ -205,8 +211,8 @@ export function BuildView(props: BuildViewProps) {
         </div>
 
         <p className="muted small hint-box">
-          Play any legal move to add it. To create an alternative, jump to a position (click ‹ in the line above
-          or a tree node) and play a different move — existing branches are kept.
+          Click any move to jump there. Play a different move to create a variation in parentheses;
+          jump back to the main line with the button above. × deletes that branch.
         </p>
       </aside>
 

@@ -132,7 +132,7 @@ class Store {
       this.db.prepare(
         'INSERT INTO repertoires (id,name,description,color_pref,opening_name,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
       ).run(newId, `${src.name} copy`, src.description, src.color_pref, src.opening_name, now, now);
-      const nodes = this.db.prepare('SELECT * FROM nodes WHERE repertoire_id=? ORDER BY ply ASC').all(id);
+      const nodes = this.db.prepare('SELECT * FROM nodes WHERE repertoire_id=? ORDER BY ply ASC, rowid ASC').all(id);
       const idMap = new Map();
       const insert = this.db.prepare(
         'INSERT INTO nodes (id,repertoire_id,parent_key,san,uci,from_sq,to_sq,promotion,ply,fen) VALUES (?,?,?,?,?,?,?,?,?,?)',
@@ -154,11 +154,13 @@ class Store {
   }
 
   getNodes(repertoireId) {
-    return this.db.prepare('SELECT * FROM nodes WHERE repertoire_id=? ORDER BY ply ASC').all(repertoireId).map(rowToNode);
+    // rowid order within a ply preserves insertion order, so the first
+    // child stored at a position stays the main line.
+    return this.db.prepare('SELECT * FROM nodes WHERE repertoire_id=? ORDER BY ply ASC, rowid ASC').all(repertoireId).map(rowToNode);
   }
 
   getAllNodes() {
-    return this.db.prepare('SELECT * FROM nodes ORDER BY ply ASC').all().map(rowToNode);
+    return this.db.prepare('SELECT * FROM nodes ORDER BY ply ASC, rowid ASC').all().map(rowToNode);
   }
 
   addLine(repertoireId, moves) {
