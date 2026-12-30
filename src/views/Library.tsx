@@ -125,6 +125,8 @@ export function Library(props: LibraryProps) {
                       {rep.description ? ` · ${rep.description}` : ''}
                       {' · '}
                       {rep.colorPref === 'white' ? 'White' : rep.colorPref === 'black' ? 'Black' : 'Both'}
+                      {' · board '}
+                      {rep.boardOrientation === 'b' ? 'Black' : 'White'}
                       {' · '}
                       {s.lines} line{s.lines === 1 ? '' : 's'} · {s.moves} moves · updated {new Date(rep.updatedAt).toLocaleDateString()}
                     </div>

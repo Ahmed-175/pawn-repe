@@ -18,8 +18,13 @@ function rowToRepertoire(r) {
   return {
     id: r.id, name: r.name, description: r.description ?? '',
     colorPref: r.color_pref, openingName: r.opening_name ?? '',
+    boardOrientation: r.board_orientation === 'b' ? 'b' : 'w',
     createdAt: r.created_at, updatedAt: r.updated_at,
   };
+}
+
+function normalizeOrientation(v) {
+  return v === 'b' ? 'b' : 'w';
 }
 
 function rowToNode(r) {
@@ -44,6 +49,7 @@ class Store {
         description TEXT NOT NULL DEFAULT '',
         color_pref TEXT NOT NULL DEFAULT 'both',
         opening_name TEXT NOT NULL DEFAULT '',
+        board_orientation TEXT NOT NULL DEFAULT 'w',
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
@@ -61,6 +67,15 @@ class Store {
         UNIQUE (repertoire_id, parent_key, uci)
       );
       CREATE INDEX IF NOT EXISTS idx_nodes_rep ON nodes(repertoire_id, parent_key);
+      -- (variation_stats table created below)
+    `);
+    // Migration: repertoires created before board orientation was saved get
+    // the column with the White default; existing values are never rewritten.
+    const repCols = this.db.prepare("PRAGMA table_info(repertoires)").all().map((c) => c.name);
+    if (!repCols.includes('board_orientation')) {
+      this.db.exec("ALTER TABLE repertoires ADD COLUMN board_orientation TEXT NOT NULL DEFAULT 'w'");
+    }
+    this.db.exec(`
       CREATE TABLE IF NOT EXISTS variation_stats (
         repertoire_id TEXT NOT NULL REFERENCES repertoires(id) ON DELETE CASCADE,
         line_key TEXT NOT NULL,
@@ -83,11 +98,12 @@ class Store {
     const rep = {
       id: uid(), name: input.name, description: input.description ?? '',
       colorPref: input.colorPref ?? 'both', openingName: input.openingName ?? '',
+      boardOrientation: normalizeOrientation(input.boardOrientation),
       createdAt: now, updatedAt: now,
     };
     this.db.prepare(
-      'INSERT INTO repertoires (id,name,description,color_pref,opening_name,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
-    ).run(rep.id, rep.name, rep.description, rep.colorPref, rep.openingName, rep.createdAt, rep.updatedAt);
+      'INSERT INTO repertoires (id,name,description,color_pref,opening_name,board_orientation,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',
+    ).run(rep.id, rep.name, rep.description, rep.colorPref, rep.openingName, rep.boardOrientation, rep.createdAt, rep.updatedAt);
     return rep;
   }
 
@@ -99,10 +115,13 @@ class Store {
       description: patch.description ?? cur.description,
       colorPref: patch.colorPref ?? cur.color_pref,
       openingName: patch.openingName ?? cur.opening_name,
+      boardOrientation: patch.boardOrientation !== undefined
+        ? normalizeOrientation(patch.boardOrientation)
+        : normalizeOrientation(cur.board_orientation),
     };
     this.db.prepare(
-      'UPDATE repertoires SET name=?, description=?, color_pref=?, opening_name=?, updated_at=? WHERE id=?',
-    ).run(next.name, next.description, next.colorPref, next.openingName, Date.now(), id);
+      'UPDATE repertoires SET name=?, description=?, color_pref=?, opening_name=?, board_orientation=?, updated_at=? WHERE id=?',
+    ).run(next.name, next.description, next.colorPref, next.openingName, next.boardOrientation, Date.now(), id);
     return rowToRepertoire(this.getRepertoireRow(id));
   }
 
@@ -130,8 +149,8 @@ class Store {
     this.db.exec('BEGIN');
     try {
       this.db.prepare(
-        'INSERT INTO repertoires (id,name,description,color_pref,opening_name,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
-      ).run(newId, `${src.name} copy`, src.description, src.color_pref, src.opening_name, now, now);
+        'INSERT INTO repertoires (id,name,description,color_pref,opening_name,board_orientation,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',
+      ).run(newId, `${src.name} copy`, src.description, src.color_pref, src.opening_name, normalizeOrientation(src.board_orientation), now, now);
       const nodes = this.db.prepare('SELECT * FROM nodes WHERE repertoire_id=? ORDER BY ply ASC, rowid ASC').all(id);
       const idMap = new Map();
       const insert = this.db.prepare(

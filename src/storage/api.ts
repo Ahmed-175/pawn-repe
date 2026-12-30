@@ -53,7 +53,14 @@ interface LocalDb {
 function loadDb(): LocalDb {
   try {
     const raw = localStorage.getItem(LS_KEY);
-    if (raw) return JSON.parse(raw) as LocalDb;
+    if (raw) {
+      const db = JSON.parse(raw) as LocalDb;
+      // Repertoires saved before orientation existed default to White.
+      for (const r of db.repertoires ?? []) {
+        r.boardOrientation = r.boardOrientation === 'b' ? 'b' : 'w';
+      }
+      return db;
+    }
   } catch { /* ignore */ }
   return { repertoires: [], nodes: [] };
 }
@@ -77,6 +84,7 @@ const localApi: PawnApi = {
     const rep: Repertoire = {
       id: uid(), name: input.name, description: input.description ?? '',
       colorPref: input.colorPref ?? 'both', openingName: input.openingName ?? '',
+      boardOrientation: input.boardOrientation === 'b' ? 'b' : 'w',
       createdAt: now, updatedAt: now,
     };
     db.repertoires.push(rep);

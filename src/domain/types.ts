@@ -1,12 +1,17 @@
 export type ColorPref = 'white' | 'black' | 'both';
 export type Color = 'w' | 'b';
 
+/** Saved board orientation for a repertoire (visual only, not the position). */
+export type BoardOrientation = 'w' | 'b';
+
 export interface Repertoire {
   id: string;
   name: string;
   description: string;
   colorPref: ColorPref;
   openingName: string;
+  /** Last board orientation saved with this repertoire; new repertoires default to 'w'. */
+  boardOrientation: BoardOrientation;
   createdAt: number;
   updatedAt: number;
 }
@@ -42,6 +47,7 @@ export interface NewRepertoire {
   description?: string;
   colorPref?: ColorPref;
   openingName?: string;
+  boardOrientation?: BoardOrientation;
 }
 
 export interface EngineLine {
