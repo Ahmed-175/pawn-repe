@@ -1,5 +1,42 @@
 import type { EngineLine, MoveRec, NewRepertoire, Repertoire, TreeNode } from '../domain/types';
 import { applyAttempt, type AttemptOutcome, type VariationStats } from '../domain/stats';
+import { countDbData, mergeDbData, validateDbData, type BackupDbData } from '../domain/backupDb';
+import { readZip, writeZip } from '../domain/zip';
+
+export interface BackupPreview {
+  createdAt: number | null;
+  appVersion: string | null;
+  formatVersion: number;
+  databaseKind: 'sqlite' | 'json';
+  repertoireCount: number;
+  nodeCount: number;
+  variationStatsCount: number;
+  hasSettings: boolean;
+  hasTrainingSession: boolean;
+}
+
+export type BackupRestoreMode = 'replace' | 'merge';
+
+export interface BackupRestoreResult {
+  mode: BackupRestoreMode;
+  repertoireCount: number;
+  nodeCount: number;
+  /** Where the pre-restore safety copy lives (replace mode only). */
+  safetyBackupPath?: string;
+}
+
+export interface BackupRestoreOutcome {
+  result: BackupRestoreResult;
+  /** Backup preferences to apply (replace mode only; null = keep current). */
+  settings: unknown | null;
+  trainingSession: unknown | null;
+}
+
+export interface BackupExportInput {
+  settings: unknown;
+  trainingSession: unknown | null;
+  appVersion?: string;
+}
 
 export interface PawnApi {
   readonly kind: 'electron' | 'local';
@@ -24,6 +61,12 @@ export interface PawnApi {
   engineStatus(): Promise<{ available: boolean; path?: string; error?: string }>;
   pickPgnText(): Promise<string | null>;
   savePgnText(defaultName: string, content: string): Promise<boolean>;
+  /** Export a complete .pawnbackup (all data + the given preferences). False if cancelled. */
+  exportBackup(input: BackupExportInput): Promise<boolean>;
+  /** Pick a .pawnbackup, validate it and stage it for restore. Null if cancelled. */
+  inspectBackup(): Promise<BackupPreview | null>;
+  /** Restore the staged backup ('replace' keeps a safety copy first; 'merge' adds copies). */
+  restoreBackup(mode: BackupRestoreMode): Promise<BackupRestoreOutcome>;
 }
 
 declare global {
@@ -220,4 +263,141 @@ const localApi: PawnApi = {
     URL.revokeObjectURL(url);
     return true;
   },
+  async exportBackup(input) {
+    const db = loadDb();
+    const createdAt = Date.now();
+    const counts = countDbData(db);
+    const manifest = {
+      format: 'pawn-backup',
+      formatVersion: 1,
+      createdAt,
+      appVersion: input.appVersion ?? null,
+      databaseKind: 'json',
+      entries: ['manifest.json', 'database/pawn-data.json', 'settings/preferences.json', 'metadata/backup-info.json'],
+    };
+    const encoder = new TextEncoder();
+    const zip = writeZip([
+      { name: 'manifest.json', data: encoder.encode(JSON.stringify(manifest, null, 2)) },
+      { name: 'database/pawn-data.json', data: encoder.encode(JSON.stringify(db)) },
+      {
+        name: 'settings/preferences.json',
+        data: encoder.encode(JSON.stringify({ settings: input.settings ?? null, trainingSession: input.trainingSession ?? null }, null, 2)),
+      },
+      { name: 'metadata/backup-info.json', data: encoder.encode(JSON.stringify({ createdAt, appVersion: input.appVersion ?? null, ...counts }, null, 2)) },
+    ]);
+    const blob = new Blob([zip as BlobPart], { type: 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = backupFileName(new Date(createdAt));
+    a.click();
+    URL.revokeObjectURL(url);
+    return true;
+  },
+  async inspectBackup() {
+    const bytes = await pickBackupBytes();
+    if (!bytes) return null;
+    const staged = await stageBackupFromZip(bytes);
+    stagedLocalBackup = staged;
+    return staged.preview;
+  },
+  async restoreBackup(mode) {
+    if (!stagedLocalBackup) throw new Error('No backup staged — inspect a backup first.');
+    const { db: incoming, preferences } = stagedLocalBackup;
+    const current = loadDb();
+    let result: BackupRestoreResult;
+    if (mode === 'replace') {
+      // Safety copy of the current database before anything is overwritten.
+      try { localStorage.setItem(SAFETY_KEY, JSON.stringify(current)); } catch { /* ignore */ }
+      saveDb(incoming);
+      result = {
+        mode,
+        repertoireCount: incoming.repertoires.length,
+        nodeCount: incoming.nodes.length,
+        safetyBackupPath: `browser storage key ${SAFETY_KEY}`,
+      };
+    } else {
+      const merged = mergeDbData(current, incoming, uid);
+      saveDb(merged.db);
+      result = { mode, repertoireCount: merged.repertoireCount, nodeCount: merged.nodeCount };
+    }
+    stagedLocalBackup = null;
+    return {
+      result,
+      settings: mode === 'replace' ? (preferences?.settings ?? null) : null,
+      trainingSession: mode === 'replace' ? (preferences?.trainingSession ?? null) : null,
+    };
+  },
 };
+
+const SAFETY_KEY = 'pawn/localdb/pre-restore-backup/v1';
+
+interface StagedLocalBackup {
+  db: BackupDbData;
+  preferences: { settings?: unknown; trainingSession?: unknown } | null;
+  preview: BackupPreview;
+}
+let stagedLocalBackup: StagedLocalBackup | null = null;
+
+function backupFileName(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `pawn-backup-${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}.pawnbackup`;
+}
+
+function pickBackupBytes(): Promise<Uint8Array | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.pawnbackup,.zip,application/octet-stream';
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) { resolve(null); return; }
+      resolve(new Uint8Array(await file.arrayBuffer()));
+    };
+    input.click();
+  });
+}
+
+async function stageBackupFromZip(bytes: Uint8Array): Promise<StagedLocalBackup> {
+  const entries = await readZip(bytes);
+  const decode = (name: string): any => {
+    const raw = entries.get(name);
+    if (!raw) return null;
+    try { return JSON.parse(new TextDecoder().decode(raw)); }
+    catch { throw new Error(`Backup entry ${name} is not valid JSON.`); }
+  };
+  const manifest = decode('manifest.json');
+  if (!manifest) throw new Error('This file is not a Pawn backup (manifest.json missing).');
+  if (manifest.format !== 'pawn-backup') throw new Error('This file is not a Pawn backup (unknown format).');
+  if (typeof manifest.formatVersion !== 'number' || manifest.formatVersion > 1) {
+    throw new Error(`This backup uses format version ${manifest.formatVersion}, which this Pawn version cannot read (supported up to 1).`);
+  }
+  const preferences = decode('settings/preferences.json');
+  const info = decode('metadata/backup-info.json') ?? {};
+  let db: BackupDbData;
+  let databaseKind: BackupPreview['databaseKind'];
+  if (entries.has('database/pawn-data.json')) {
+    databaseKind = 'json';
+    db = validateDbData(decode('database/pawn-data.json'));
+  } else if (entries.has('database/pawn-data.sqlite')) {
+    throw new Error('This backup contains a desktop (SQLite) database. Restore it in the Pawn desktop app.');
+  } else {
+    throw new Error('Backup is incomplete: no database found in the archive.');
+  }
+  const counts = countDbData(db);
+  return {
+    db,
+    preferences,
+    preview: {
+      createdAt: typeof manifest.createdAt === 'number' ? manifest.createdAt : (info.createdAt ?? null),
+      appVersion: manifest.appVersion ?? info.appVersion ?? null,
+      formatVersion: manifest.formatVersion,
+      databaseKind,
+      repertoireCount: counts.repertoires,
+      nodeCount: counts.nodes,
+      variationStatsCount: counts.variationStats,
+      hasSettings: !!(preferences && preferences.settings),
+      hasTrainingSession: !!(preferences && preferences.trainingSession),
+    },
+  };
+}

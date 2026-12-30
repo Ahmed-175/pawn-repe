@@ -33,6 +33,18 @@ export function Library(props: LibraryProps) {
     return m;
   }, [repertoires, nodesByRep]);
 
+  async function handleExportAllPgn() {
+    if (repertoires.length === 0) { notify('No repertoires to export.'); return; }
+    // One PGN game per repertoire (Event header = repertoire name), so the
+    // file re-imports cleanly and repertoires stay clearly separated.
+    const parts = repertoires.map((rep) => {
+      const trie = buildTrie([nodesByRep.get(rep.id) ?? []]);
+      return trieToPgn(trie, { name: rep.name, openingName: rep.openingName || undefined });
+    });
+    const ok = await api.savePgnText('pawn-repertoires.pgn', parts.join('\n'));
+    if (ok) notify(`Exported all ${repertoires.length} repertoire(s) as PGN.`);
+  }
+
   async function handleExport(rep: Repertoire) {
     const nodes = nodesByRep.get(rep.id) ?? [];
     const trie = buildTrie([nodes]);
@@ -101,6 +113,7 @@ export function Library(props: LibraryProps) {
           <p className="muted">Your opening move trees. Everything is stored locally on this computer.</p>
         </div>
         <div className="head-actions">
+          <button className="btn" onClick={handleExportAllPgn}>Export all PGN</button>
           <button className="btn" onClick={handlePickImport}>Import PGN</button>
           <button className="btn primary" onClick={() => setEditing('new')}>New repertoire</button>
         </div>

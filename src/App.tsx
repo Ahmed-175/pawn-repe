@@ -3,6 +3,7 @@ import type { Repertoire, TreeNode } from './domain/types';
 import { getApi } from './storage/api';
 import { seedIfEmpty } from './seed';
 import { useSettings, type Settings } from './settings';
+import type { BackupPreview, BackupRestoreMode, BackupRestoreOutcome } from './storage/api';
 import { Library } from './views/Library';
 import { BuildView } from './views/BuildView';
 import { TrainView, type TrainResume } from './views/TrainView';
@@ -79,6 +80,24 @@ export default function App() {
     setTrainResume(resume);
     setReturnToTraining(true);
     setView('build');
+  }
+
+  async function handleBackupRestored(outcome: BackupRestoreOutcome) {
+    if (outcome.settings && typeof outcome.settings === 'object') {
+      updateSettings(outcome.settings as Partial<Settings>);
+    }
+    try {
+      if (outcome.result.mode === 'replace') {
+        if (outcome.trainingSession) {
+          localStorage.setItem('pawn/train-session/v1', JSON.stringify(outcome.trainingSession));
+        } else {
+          localStorage.removeItem('pawn/train-session/v1');
+        }
+      }
+    } catch { /* best-effort */ }
+    await reload();
+    // Remount Train so it re-reads the (possibly restored) persisted session.
+    setTrainKey((k) => k + 1);
   }
 
   function backToTraining() {
@@ -171,20 +190,94 @@ export default function App() {
       </footer>
 
       {showSettings && (
-        <SettingsModal settings={settings} update={updateSettings} onClose={() => setShowSettings(false)} />
+        <SettingsModal
+          settings={settings}
+          update={updateSettings}
+          onClose={() => setShowSettings(false)}
+          api={api}
+          notify={notify}
+          onDataRestored={handleBackupRestored}
+        />
       )}
       {toast && <div className="toast">{toast}</div>}
     </div>
   );
 }
 
+const TRAIN_SESSION_KEY = 'pawn/train-session/v1';
+
+function readTrainingSession(): unknown | null {
+  try {
+    const raw = localStorage.getItem(TRAIN_SESSION_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
 function SettingsModal({
-  settings, update, onClose,
+  settings, update, onClose, api, notify, onDataRestored,
 }: {
   settings: Settings;
   update: (p: Partial<Settings>) => void;
   onClose: () => void;
+  api: ReturnType<typeof getApi>;
+  notify: (m: string) => void;
+  onDataRestored: (outcome: BackupRestoreOutcome) => Promise<void>;
 }) {
+  const [backupPreview, setBackupPreview] = useState<BackupPreview | null>(null);
+  const [restoreMode, setRestoreMode] = useState<BackupRestoreMode>('replace');
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupError, setBackupError] = useState<string | null>(null);
+
+  async function handleExportBackup() {
+    setBackupBusy(true);
+    setBackupError(null);
+    try {
+      const saved = await api.exportBackup({
+        settings,
+        trainingSession: readTrainingSession(),
+        appVersion: '1.0.0',
+      });
+      if (saved) notify('Pawn backup saved. Keep it somewhere safe.');
+    } catch (e) {
+      setBackupError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function handleInspectBackup() {
+    setBackupBusy(true);
+    setBackupError(null);
+    try {
+      const preview = await api.inspectBackup();
+      if (preview) setBackupPreview(preview);
+    } catch (e) {
+      setBackupError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function handleRestore() {
+    setBackupBusy(true);
+    setBackupError(null);
+    try {
+      const outcome = await api.restoreBackup(restoreMode);
+      await onDataRestored(outcome);
+      setBackupPreview(null);
+      notify(
+        restoreMode === 'replace'
+          ? `Backup restored (replaced). Safety copy: ${outcome.result.safetyBackupPath ?? 'saved'}`
+          : `Backup merged: ${outcome.result.repertoireCount} repertoire(s) added as copies.`,
+      );
+    } catch (e) {
+      setBackupError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBackupBusy(false);
+    }
+  }
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -236,6 +329,72 @@ function SettingsModal({
             {[12, 14, 16, 18, 20, 22, 24].map((d) => <option key={d} value={d}>{d}</option>)}
           </select>
         </label>
+
+        <h3 className="settings-h">Backup &amp; restore</h3>
+        <p className="muted small">
+          A <strong>.pawnbackup</strong> file contains everything: all repertoires and moves, training
+          statistics and mistakes, settings, and any in-progress training session. Export one before
+          installing a new Pawn version, then restore it on the new version.
+        </p>
+        <div className="backup-actions">
+          <button className="btn primary" disabled={backupBusy} onClick={() => void handleExportBackup()}>
+            Export complete backup…
+          </button>
+          <button className="btn" disabled={backupBusy} onClick={() => void handleInspectBackup()}>
+            Restore from backup…
+          </button>
+        </div>
+        {backupError && <p className="muted small engine-error">{backupError}</p>}
+        {backupPreview && (
+          <div className="backup-preview">
+            <p className="small">
+              <strong>Backup found.</strong>{' '}
+              {backupPreview.createdAt ? `Created ${new Date(backupPreview.createdAt).toLocaleString()}` : 'Unknown date'}
+              {backupPreview.appVersion ? ` · from Pawn ${backupPreview.appVersion}` : ''} · format v{backupPreview.formatVersion}
+              <br />
+              {backupPreview.repertoireCount} repertoire(s) · {backupPreview.nodeCount} moves ·{' '}
+              {backupPreview.variationStatsCount} training record(s)
+              {backupPreview.hasSettings ? ' · includes settings' : ''}
+              {backupPreview.hasTrainingSession ? ' · includes training session progress' : ''}
+            </p>
+            <label className="check-row">
+              <input
+                type="radio"
+                name="restore-mode"
+                checked={restoreMode === 'replace'}
+                onChange={() => setRestoreMode('replace')}
+              />
+              <span>
+                <strong>Replace everything</strong> — your current repertoires, moves and training
+                statistics are replaced by the backup. A safety copy of your current data is saved
+                first. Settings and session progress from the backup are applied too.
+              </span>
+            </label>
+            <label className="check-row">
+              <input
+                type="radio"
+                name="restore-mode"
+                checked={restoreMode === 'merge'}
+                onChange={() => setRestoreMode('merge')}
+              />
+              <span>
+                <strong>Merge (add copies)</strong> — the backup's repertoires are added alongside
+                yours as new copies (a name clash gets an “(imported)” suffix). Nothing current is
+                changed or overwritten.
+              </span>
+            </label>
+            <div className="modal-actions">
+              <button className="btn" disabled={backupBusy} onClick={() => setBackupPreview(null)}>Cancel</button>
+              <button
+                className={`btn ${restoreMode === 'replace' ? 'danger-solid' : 'primary'}`}
+                disabled={backupBusy}
+                onClick={() => void handleRestore()}
+              >
+                {restoreMode === 'replace' ? 'Replace with this backup' : 'Merge this backup in'}
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="modal-actions">
           <button className="btn primary" onClick={onClose}>Done</button>

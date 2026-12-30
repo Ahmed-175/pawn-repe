@@ -271,6 +271,135 @@ class Store {
     return this.getVariationStats(repertoireId, lineKey);
   }
 
+  checkpoint() {
+    try { this.db.exec('PRAGMA wal_checkpoint(FULL)'); } catch { /* ignore */ }
+  }
+
+  counts() {
+    const count = (t) => this.db.prepare(`SELECT COUNT(*) AS c FROM ${t}`).get().c;
+    return { repertoires: count('repertoires'), nodes: count('nodes'), variationStats: count('variation_stats') };
+  }
+
+  /** Read every table as plain data (used to merge a backup database in). */
+  dumpAll() {
+    return {
+      repertoires: this.listRepertoires(),
+      nodes: this.getAllNodes(),
+      variationStats: this.db.prepare('SELECT * FROM variation_stats').all().map((r) => ({
+        repertoireId: r.repertoire_id, lineKey: r.line_key,
+        appearances: r.appearances, successes: r.successes,
+        totalResponseMs: r.total_response_ms, responseCount: r.response_count,
+        updatedAt: r.updated_at,
+      })),
+    };
+  }
+
+  /**
+   * Merge repertoires/nodes/stats from plain data into this store with fresh
+   * ids (relationships remapped; name collisions get an "(imported)" suffix).
+   * Nothing existing is overwritten. Returns counts added.
+   */
+  mergeFromData(data) {
+    const repIdMap = new Map();
+    const nodeIdMap = new Map();
+    const usedNames = new Set(this.listRepertoires().map((r) => r.name));
+    this.db.exec('BEGIN');
+    try {
+      const insRep = this.db.prepare(
+        'INSERT INTO repertoires (id,name,description,color_pref,opening_name,board_orientation,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',
+      );
+      for (const rep of data.repertoires ?? []) {
+        const newId = uid();
+        repIdMap.set(rep.id, newId);
+        let name = rep.name;
+        if (usedNames.has(name)) {
+          name = `${rep.name} (imported)`;
+          let k = 2;
+          while (usedNames.has(name)) name = `${rep.name} (imported ${k++})`;
+        }
+        usedNames.add(name);
+        insRep.run(
+          newId, name, rep.description ?? '', rep.colorPref ?? 'both', rep.openingName ?? '',
+          normalizeOrientation(rep.boardOrientation),
+          rep.createdAt ?? Date.now(), rep.updatedAt ?? Date.now(),
+        );
+      }
+      const insNode = this.db.prepare(
+        'INSERT INTO nodes (id,repertoire_id,parent_key,san,uci,from_sq,to_sq,promotion,ply,fen) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      );
+      for (const n of data.nodes ?? []) nodeIdMap.set(n.id, uid());
+      for (const n of data.nodes ?? []) {
+        insNode.run(
+          nodeIdMap.get(n.id), repIdMap.get(n.repertoireId),
+          n.parentId ? nodeIdMap.get(n.parentId) : '', n.san, n.uci, n.from, n.to,
+          n.promotion ?? null, n.ply, n.fen,
+        );
+      }
+      const insStats = this.db.prepare(
+        'INSERT INTO variation_stats (repertoire_id,line_key,appearances,successes,total_response_ms,response_count,updated_at) VALUES (?,?,?,?,?,?,?)',
+      );
+      for (const s of data.variationStats ?? []) {
+        const repId = repIdMap.get(s.repertoireId);
+        if (!repId) continue;
+        insStats.run(repId, s.lineKey, s.appearances ?? 0, s.successes ?? 0, s.totalResponseMs ?? 0, s.responseCount ?? 0, s.updatedAt ?? Date.now());
+      }
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+    return {
+      repertoires: (data.repertoires ?? []).length,
+      nodes: (data.nodes ?? []).length,
+      variationStats: (data.variationStats ?? []).length,
+    };
+  }
+
+  /** Merge another SQLite database file (e.g. a staged backup) into this store. */
+  mergeFromDb(otherPath) {
+    const other = new Store(otherPath);
+    let data;
+    try { data = other.dumpAll(); } finally { other.close(); }
+    return this.mergeFromData(data);
+  }
+
+  /**
+   * Replace all contents with plain data, preserving original ids
+   * (used when restoring a browser-created JSON backup into the desktop DB).
+   */
+  replaceWithData(data) {
+    this.db.exec('BEGIN');
+    try {
+      this.db.exec('DELETE FROM variation_stats');
+      this.db.exec('DELETE FROM nodes');
+      this.db.exec('DELETE FROM repertoires');
+      const insRep = this.db.prepare(
+        'INSERT INTO repertoires (id,name,description,color_pref,opening_name,board_orientation,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',
+      );
+      for (const rep of data.repertoires ?? []) {
+        insRep.run(rep.id, rep.name, rep.description ?? '', rep.colorPref ?? 'both', rep.openingName ?? '',
+          normalizeOrientation(rep.boardOrientation), rep.createdAt ?? Date.now(), rep.updatedAt ?? Date.now());
+      }
+      const insNode = this.db.prepare(
+        'INSERT INTO nodes (id,repertoire_id,parent_key,san,uci,from_sq,to_sq,promotion,ply,fen) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      );
+      for (const n of data.nodes ?? []) {
+        insNode.run(n.id, n.repertoireId, n.parentId ?? '', n.san, n.uci, n.from, n.to, n.promotion ?? null, n.ply, n.fen);
+      }
+      const insStats = this.db.prepare(
+        'INSERT INTO variation_stats (repertoire_id,line_key,appearances,successes,total_response_ms,response_count,updated_at) VALUES (?,?,?,?,?,?,?)',
+      );
+      for (const s of data.variationStats ?? []) {
+        insStats.run(s.repertoireId, s.lineKey, s.appearances ?? 0, s.successes ?? 0, s.totalResponseMs ?? 0, s.responseCount ?? 0, s.updatedAt ?? Date.now());
+      }
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+    return this.counts();
+  }
+
   close() {
     try { this.db.close(); } catch { /* ignore */ }
   }

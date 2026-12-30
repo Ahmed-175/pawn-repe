@@ -17,4 +17,7 @@ contextBridge.exposeInMainWorld('pawn', {
   engineStatus: () => ipcRenderer.invoke('pawn:engineStatus'),
   pickPgnText: () => ipcRenderer.invoke('pawn:pickPgnText'),
   savePgnText: (defaultName, content) => ipcRenderer.invoke('pawn:savePgnText', defaultName, content),
+  exportBackup: (input) => ipcRenderer.invoke('pawn:exportBackup', input),
+  inspectBackup: () => ipcRenderer.invoke('pawn:inspectBackup'),
+  restoreBackup: (mode) => ipcRenderer.invoke('pawn:restoreBackup', mode),
 });
