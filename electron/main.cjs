@@ -17,6 +17,16 @@ function stockfishPath() {
   return path.join(__dirname, '..', 'assets', 'stockfish', 'stockfish-windows-x86-64-universal.exe');
 }
 
+function appIconPath() {
+  // build/icon.png in dev; dist/icon.png (Vite copy of public/icon.png) when packaged.
+  const candidates = [
+    path.join(__dirname, '..', 'build', 'icon.png'),
+    path.join(__dirname, '..', 'dist', 'icon.png'),
+    path.join(__dirname, '..', 'public', 'icon.png'),
+  ];
+  return candidates.find((p) => fs.existsSync(p));
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1400,
@@ -24,6 +34,7 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 680,
     backgroundColor: '#262421',
+    icon: appIconPath(),
     title: 'Pawn',
     autoHideMenuBar: true,
     webPreferences: {
