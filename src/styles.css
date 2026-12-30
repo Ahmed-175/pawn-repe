@@ -328,5 +328,12 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
 .swatch img { width: 34px; height: 34px; }
 .swatch.selected { border-color: var(--accent); }
 .mini-board { width: 34px; height: 34px; border-radius: 4px; display: inline-block; }
+.backup-actions { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 4px; }
+.backup-preview {
+  margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 8px;
+  background: rgba(255,255,255,.03);
+}
+.backup-preview .check-row { align-items: flex-start; }
+.backup-preview .check-row input { margin-top: 3px; }
 .check-row { display: flex; align-items: center; gap: 9px; padding: 6px 0; font-size: 14px; cursor: pointer; }
 .check-row input { width: 17px; height: 17px; accent-color: var(--accent); }

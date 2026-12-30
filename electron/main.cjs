@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const { Store } = require('./store.cjs');
 const { StockfishEngine } = require('./engine.cjs');
+const backupLib = require('./backup.cjs');
 
 const isDev = !app.isPackaged;
 let mainWindow = null;
@@ -97,6 +98,100 @@ app.whenReady().then(() => {
     if (result.canceled || result.filePaths.length === 0) return null;
     return fs.readFileSync(result.filePaths[0], 'utf-8');
   }));
+  // ---- IPC: backup & restore ----
+  const dbPath = path.join(userData, 'pawn.db');
+  const backupDir = path.join(userData, 'backups');
+  let stagedBackup = null; // { stagedDbPath, stagedJson, preferences, preview }
+
+  function backupFileName(date) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `pawn-backup-${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}.pawnbackup`;
+  }
+
+  ipcMain.handle('pawn:exportBackup', wrap(async (_, input) => {
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Export Pawn backup',
+      defaultPath: backupFileName(new Date()),
+      filters: [{ name: 'Pawn backup', extensions: ['pawnbackup'] }],
+    });
+    if (result.canceled || !result.filePath) return false;
+    store.checkpoint();
+    backupLib.createBackupFile({
+      dbPath,
+      preferences: {
+        settings: (input && input.settings) ?? null,
+        trainingSession: (input && input.trainingSession) ?? null,
+      },
+      appVersion: app.getVersion(),
+      outPath: result.filePath,
+      counts: store.counts(),
+    });
+    return true;
+  }));
+
+  ipcMain.handle('pawn:inspectBackup', wrap(async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Restore Pawn backup — select a .pawnbackup file',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Pawn backup', extensions: ['pawnbackup', 'zip'] },
+        { name: 'All files', extensions: ['*'] },
+      ],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    const inspected = backupLib.inspectBackupFile(result.filePaths[0], path.join(backupDir, 'staged'));
+    stagedBackup = inspected;
+    return inspected.preview;
+  }));
+
+  ipcMain.handle('pawn:restoreBackup', wrap(async (_, mode) => {
+    if (!stagedBackup) throw new Error('No backup staged — inspect a backup first.');
+    if (mode !== 'replace' && mode !== 'merge') throw new Error('Unknown restore mode.');
+    const { stagedDbPath, stagedJson, preferences, preview } = stagedBackup;
+    let result;
+    let settings = null;
+    let trainingSession = null;
+
+    if (mode === 'merge') {
+      const merged = stagedDbPath
+        ? store.mergeFromDb(stagedDbPath)
+        : store.mergeFromData(stagedJson);
+      result = {
+        mode,
+        repertoireCount: merged.repertoires,
+        nodeCount: merged.nodes,
+      };
+    } else {
+      // Replace: safety copy of the current database FIRST, then swap contents.
+      store.checkpoint();
+      fs.mkdirSync(backupDir, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const safetyPath = path.join(backupDir, `pawn-pre-restore-${stamp}.db`);
+      fs.copyFileSync(dbPath, safetyPath);
+      if (stagedDbPath) {
+        store.close();
+        for (const suffix of ['', '-wal', '-shm']) {
+          try { fs.unlinkSync(dbPath + suffix); } catch { /* not present */ }
+        }
+        fs.copyFileSync(stagedDbPath, dbPath);
+        store = new Store(dbPath);
+      } else {
+        store.replaceWithData(stagedJson);
+      }
+      result = {
+        mode,
+        repertoireCount: preview.repertoireCount,
+        nodeCount: preview.nodeCount,
+        safetyBackupPath: safetyPath,
+      };
+      settings = (preferences && preferences.settings) ?? null;
+      trainingSession =
+        preferences && 'trainingSession' in preferences ? preferences.trainingSession : null;
+    }
+    stagedBackup = null;
+    return { result, settings, trainingSession };
+  }));
+
   ipcMain.handle('pawn:savePgnText', wrap(async (_, defaultName, content) => {
     const result = await dialog.showSaveDialog(mainWindow, {
       title: 'Export PGN',
