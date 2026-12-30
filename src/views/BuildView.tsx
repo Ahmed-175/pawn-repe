@@ -22,14 +22,19 @@ export interface BuildViewProps {
   settings: Settings;
   onChanged: () => Promise<void>;
   onBackToTraining?: () => void;
+  onGoToLibrary?: () => void;
   notify: (m: string) => void;
 }
 
 export function BuildView(props: BuildViewProps) {
-  const { api, repertoires, nodesByRep, settings, onChanged, onBackToTraining, notify } = props;
+  const { api, repertoires, nodesByRep, settings, onChanged, onBackToTraining, onGoToLibrary, notify } = props;
   const [repId, setRepId] = useState<string>(props.initialRepId ?? repertoires[0]?.id ?? '');
   const [path, setPath] = useState<string[]>(props.initialPath ?? []);
-  const [orientation, setOrientation] = useState<'w' | 'b'>('w');
+  // A repertoire's saved board orientation wins; brand-new ones default to White.
+  const [orientation, setOrientation] = useState<'w' | 'b'>(() => {
+    const rep = repertoires.find((r) => r.id === (props.initialRepId ?? repertoires[0]?.id));
+    return rep?.boardOrientation === 'b' ? 'b' : 'w';
+  });
   const [deleteTarget, setDeleteTarget] = useState<{ node: TreeNode; label: string } | null>(null);
   const [deleteCurrent, setDeleteCurrent] = useState(false);
   const [illegalNotice, setIllegalNotice] = useState(false);
@@ -54,6 +59,25 @@ export function BuildView(props: BuildViewProps) {
     if (props.initialPath) setPath(props.initialPath);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.initialPath]);
+
+  // Switching repertoires restores that repertoire's own saved orientation.
+  useEffect(() => {
+    const rep = repertoires.find((r) => r.id === repId);
+    if (rep) setOrientation(rep.boardOrientation === 'b' ? 'b' : 'w');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repId]);
+
+  async function handleFlip() {
+    const next = orientation === 'w' ? 'b' : 'w';
+    setOrientation(next);
+    if (!repId) return;
+    try {
+      await api.updateRepertoire(repId, { boardOrientation: next });
+      await onChanged();
+    } catch (e) {
+      notify(`Could not save board orientation: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
 
   const { chess, moves } = useMemo(() => {
     try { return replayUci(path); }
@@ -128,7 +152,7 @@ export function BuildView(props: BuildViewProps) {
     prev: navPrev,
     next: navNext,
     last: navLast,
-    flip: () => setOrientation((o) => (o === 'w' ? 'b' : 'w')),
+    flip: () => { void handleFlip(); },
   });
 
   const rep = repertoires.find((r) => r.id === repId);
@@ -139,7 +163,11 @@ export function BuildView(props: BuildViewProps) {
         <div className="board-col">
           <div className="player-row">
             <span>{rep ? rep.name : 'No repertoire'}</span>
-            <span className="muted small">building from move one</span>
+            <span className="muted small">
+              {rep
+                ? `${rep.colorPref === 'white' ? 'White' : rep.colorPref === 'black' ? 'Black' : 'Both'} repertoire · board ${orientation === 'w' ? 'White' : 'Black'}`
+                : 'building from move one'}
+            </span>
           </div>
           <Board
             fen={chess.fen()}
@@ -162,7 +190,7 @@ export function BuildView(props: BuildViewProps) {
               disabledNext={!nodes.some((n) => n.parentId === (currentNode?.id ?? null))}
               disabledLast={path.length === 0 && nodes.length === 0}
             />
-            <button className="btn" onClick={() => setOrientation(orientation === 'w' ? 'b' : 'w')}>Flip</button>
+            <button className="btn" onClick={() => void handleFlip()} title="Flip board (saved with this repertoire)">Flip</button>
             <button
               className="btn danger-ghost"
               disabled={!currentNode}
@@ -182,10 +210,20 @@ export function BuildView(props: BuildViewProps) {
         <label className="field">
           <span>Repertoire</span>
           <select value={repId} onChange={(e) => { setRepId(e.target.value); setPath([]); }}>
-            {repertoires.length === 0 && <option value="">No repertoires — create one in Library</option>}
+            {repertoires.length === 0 && <option value="">No repertoires yet</option>}
             {repertoires.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
           </select>
         </label>
+        {rep ? (
+          <p className="muted small" style={{ marginTop: -6 }}>
+            {rep.openingName || 'Custom repertoire'} · plays {rep.colorPref} · {nodes.length} moves ·
+            board {rep.boardOrientation === 'b' ? 'Black' : 'White'} (flip to change)
+          </p>
+        ) : (
+          onGoToLibrary && (
+            <button className="btn primary wide" onClick={onGoToLibrary}>Create a repertoire</button>
+          )
+        )}
 
         <div className="panel-section grow">
           <h3>

@@ -135,6 +135,7 @@ export default function App() {
             settings={settings}
             onChanged={reload}
             onBackToTraining={returnToTraining ? backToTraining : undefined}
+            onGoToLibrary={() => setView('library')}
             notify={notify}
           />
         )}
