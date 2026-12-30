@@ -113,17 +113,30 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
 
 /* ---------- split layout (board + panel) ---------- */
 .split-view { display: flex; gap: 20px; padding: 12px 20px; overflow: hidden; }
-.board-area { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; }
-.board-row { display: flex; gap: 10px; align-items: stretch; max-width: 100%; }
-/* The board gets the screen: sized by viewport height (minus chrome), capped for sanity. */
-.board-col { display: flex; flex-direction: column; gap: 8px; width: min(81vh, 780px); max-width: 100%; }
-.player-row { display: flex; align-items: center; gap: 8px; font-size: 14px; min-height: 24px; }
+/* board-area is a size container so the board can be sized by the space
+   actually available to it (container units), not the raw viewport height.
+   (Sizing by 81vh ignored the player row, notice and controls stacked
+   around the square board, pushing the controls off-screen.) */
+.board-area {
+  flex: 1; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center;
+  container-type: size;
+}
+.board-row { display: flex; gap: 10px; align-items: stretch; max-width: 100%; max-height: 100%; min-height: 0; }
+/* Square board + the fixed chrome in the column (player row 24 + notice 20 +
+   controls ~37 + 3 gaps of 8 = ~105px) must fit the container height.
+   Fallback first for engines without container units, then the exact fit. */
+.board-col {
+  display: flex; flex-direction: column; gap: 8px; max-width: 100%; max-height: 100%; min-height: 0;
+  width: min(780px, 100%, calc(100vh - 215px));
+  width: min(780px, 100cqw, calc(100cqh - 112px));
+}
+.player-row { display: flex; align-items: center; gap: 8px; font-size: 14px; min-height: 24px; flex: none; }
 .avatar {
   width: 26px; height: 26px; border-radius: 5px; background: var(--bg-raised);
   display: inline-flex; align-items: center; justify-content: center; font-size: 13px;
 }
-.board-controls { display: flex; gap: 8px; align-items: center; }
-.nav-buttons { display: flex; gap: 6px; flex: 1; }
+.board-controls { display: flex; gap: 8px; align-items: center; flex: none; }
+.nav-buttons { display: flex; gap: 6px; flex: 1; min-width: 0; }
 .nav-buttons button {
   flex: 1; background: var(--bg-btn); color: var(--text); border: none; border-radius: 6px;
   padding: 9px 0; font-size: 15px; cursor: pointer; box-shadow: 0 2px 0 rgba(0,0,0,.35);
@@ -148,7 +161,7 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
   box-shadow: 0 10px 34px rgba(0,0,0,.45);
 }
 .board-notice {
-  min-height: 20px; font-size: 13px; color: var(--muted);
+  min-height: 20px; font-size: 13px; color: var(--muted); flex: none;
 }
 .board-square { position: absolute; width: 12.5%; height: 12.5%; }
 .coord { position: absolute; font-size: 11px; font-weight: 700; pointer-events: none; }
