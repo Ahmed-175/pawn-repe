@@ -24,6 +24,12 @@ export function emptyTrieRoot(): TrieNode {
   };
 }
 
+/**
+ * Children grouped by parent, preserving the order nodes are given in.
+ * Callers supply nodes in insertion order (storage orders by ply, rowid),
+ * so the first child of a position is the first move played there — the
+ * main line. (buildTrie re-sorts alphabetically for training/PGN output.)
+ */
 export function buildChildrenMap(nodes: TreeNode[]): Map<string | null, TreeNode[]> {
   const map = new Map<string | null, TreeNode[]>();
   for (const n of nodes) {
@@ -31,7 +37,6 @@ export function buildChildrenMap(nodes: TreeNode[]): Map<string | null, TreeNode
     arr.push(n);
     map.set(n.parentId, arr);
   }
-  for (const arr of map.values()) arr.sort((a, b) => a.san.localeCompare(b.san));
   return map;
 }
 
