@@ -119,6 +119,7 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <div className="brand">
+          <img className="brand-piece" src={`${import.meta.env.BASE_URL}icon.png`} alt="" />
           <span className="brand-name">Pawn</span>
           <span className="brand-sub">Opening repertoire trainer</span>
         </div>

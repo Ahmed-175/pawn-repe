@@ -26,7 +26,7 @@
       { "from": "public/pieces", "to": "pieces" },
       { "from": "public/sounds", "to": "sounds" }
     ],
-    "win": { "target": "nsis" },
+    "win": { "target": "nsis", "icon": "build/icon.ico" },
     "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true }
   },
   "dependencies": {
